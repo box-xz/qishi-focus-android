@@ -1,0 +1,11 @@
+{
+  "version": 1, "categories": ["学习", "工作"], "category": "学习",
+  "mode": "down", "minutes": 25, "reminder": "silent", "overtime": 30,
+  "dailyGoal": 90, "active": null,
+  "tasks": [{"id":"math","title":"整理错题","category":"学习","created":1741330000000,"estimate":45,"done":false}],
+  "records": [
+    {"id":"example1","start":1741330020000,"category":"学习","seconds":1500,"target":1500,
+      "review":{"taskId":"math","note":"复习公式","rating":4}},
+    {"id":"example2","start":1741320060000,"category":"工作","seconds":900,"target":0}
+  ]
+}
