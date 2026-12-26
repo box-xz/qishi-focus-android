@@ -17,7 +17,16 @@ data class Cycle(val plan:Plan, val round:Int=1, val phase:String="focus", val l
     val rest get() = if(last) plan.longRest else plan.shortRest
     val nextRound get() = if(last) 1 else round+1
 }
-data class Scene(val id:String="lake",val lightText:Boolean=true,val blur:Boolean=false)
+data class Scene(
+    val id:String="lake",
+    val lightText:Boolean?=null,
+    val blur:Boolean=false,
+    val transparency:Int=22,
+    val fit:Boolean=true
+) {
+    fun usesLightText(theme:Int,systemDark:Boolean) =
+        lightText ?: (id=="night" || theme==1 || (theme==2 && systemDark))
+}
 data class Preset(val name:String,val category:String,val down:Boolean,val minutes:Int,val pomodoro:Boolean,
                   val plan:Plan,val scene:Scene,val sound:String,val volume:Int)
 data class Device(val theme:Int=0,val scene:Scene=Scene(),val pomodoro:Boolean=false,val plan:Plan=Plan(),

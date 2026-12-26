@@ -63,8 +63,7 @@ class MainActivity : ComponentActivity() {
             val failed by store.failed.collectAsState()
             val device=state?.device ?: Device()
             val scene=device.scene
-            val dark=device.theme==1 || (device.theme==2 && isSystemInDarkTheme()) ||
-                scene.id=="night" || (scene.id=="custom" && scene.lightText)
+            val dark=scene.usesLightText(device.theme,isSystemInDarkTheme())
             val colors=if(dark) darkColorScheme(primary=Color(0xFFFFAC80),onPrimary=Color(0xFF38231A),
                 surface=Color(0xFF202634),onSurface=Color(0xFFFFF6EC),outline=Color(0xFFC5C6D1),
                 secondaryContainer=Color(0xFF51372F),surfaceVariant=Color(0xFF353D50))
@@ -348,7 +347,7 @@ fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,zen:B
                 Text(task?.title ?: (a?.category ?: s.category).categoryLabel(),maxLines=1,overflow=TextOverflow.Ellipsis,
                     fontSize=21.sp,fontWeight=FontWeight.SemiBold)
             } else {
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(.15f))
                 if(a==null) Segments(listOf("倒计时","正计时","番茄钟"),if(d.pomodoro)2 else if(s.down)0 else 1){i->
                     store.update { it.copy(down=if(i==2)it.down else i==0,device=it.device.copy(pomodoro=i==2)) }
                 }

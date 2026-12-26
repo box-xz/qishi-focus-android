@@ -7,8 +7,15 @@ import org.json.JSONObject
 object LocalCodec {
     private fun pack(p:Plan)=JSONArray(listOf(p.focus,p.shortRest,p.longRest,p.rounds,p.autoNext))
     private fun plan(a:JSONArray)=Plan(a.getInt(0),a.getInt(1),a.getInt(2),a.getInt(3),a.getBoolean(4))
-    private fun pack(s:Scene)=JSONArray(listOf(s.id,s.lightText,s.blur))
-    private fun scene(a:JSONArray)=Scene(a.getString(0),a.getBoolean(1),a.getBoolean(2))
+    private fun pack(s:Scene)=JSONArray(listOf(s.id,s.lightText ?: JSONObject.NULL,s.blur,s.transparency,s.fit))
+    private fun scene(a:JSONArray):Scene {
+        val id=a.getString(0)
+        // 1.4.0 的第二、三项只对自选图片生效，内置图跟随主题。
+        val legacyBuiltIn=a.length()==3 && id!="custom"
+        val light=if(legacyBuiltIn || a.isNull(1)) null else a.getBoolean(1)
+        return Scene(id,light,!legacyBuiltIn && a.getBoolean(2),
+            a.optInt(3,Scene().transparency).coerceIn(0,100),a.optBoolean(4,true))
+    }
     fun cycle(c:Cycle)=JSONObject().put("plan",pack(c.plan)).put("round",c.round)
         .put("phase",c.phase).put("last",c.lastId).toString()
     fun cycle(text:String)=JSONObject(text).let {

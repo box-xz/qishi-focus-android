@@ -120,8 +120,10 @@ fun SettingsSheet(s: FocusState, store: FocusStore, visible: Boolean, close: ()-
     Sheet("设置",{ if (!working) close() }) {
         Text("外观",style=MaterialTheme.typography.titleMedium)
         Segments(listOf("浅色","深色","跟随系统"),s.device.theme) { i->store.device { it.copy(theme=i) } }
-        if(s.device.scene.id=="night" || (s.device.scene.id=="custom" && s.device.scene.lightText))
-            Text("当前壁纸使用浅色文字，界面自动切换为深色。",color=Muted,fontSize=13.sp)
+        if(s.device.scene.lightText!=null)
+            Text("当前壁纸指定了文字颜色。将壁纸文字设为「自动」即可跟随外观。",color=Muted,fontSize=13.sp)
+        else if(s.device.scene.id=="night")
+            Text("雪夜星空默认使用浅色文字。",color=Muted,fontSize=13.sp)
         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             TextButton({show("壁纸")},enabled=!working) { Text("更换壁纸") }
             TextButton({show("沉浸设置")},enabled=!working) { Text("沉浸设置") }

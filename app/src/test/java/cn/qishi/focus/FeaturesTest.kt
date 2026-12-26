@@ -5,6 +5,31 @@ import org.junit.Test
 import java.time.LocalDate
 
 class FeaturesTest {
+    @Test fun completeImageOrMinimumFillForAnyAspectRatio() {
+        for ((w,h) in listOf(390f to 844f, 360f to 800f, 840f to 390f)) {
+            for ((iw,ih) in listOf(841 to 1870,1600 to 900,1024 to 1024,450 to 2400)) {
+                val fit=wallpaperFrame(w,h,iw,ih,true)
+                val fill=wallpaperFrame(w,h,iw,ih,false)
+                assertTrue(fit.left>=-.001f && fit.top>=-.001f)
+                assertTrue(fill.left<=.001f && fill.top<=.001f)
+                for (r in listOf(fit,fill)) {
+                    assertEquals(iw.toFloat()/ih,r.width/r.height,.0001f)
+                    assertTrue(kotlin.math.abs(r.left)<.001f || kotlin.math.abs(r.top)<.001f)
+                    assertEquals(w,2*r.left+r.width,.001f)
+                    assertEquals(h,2*r.top+r.height,.001f)
+                }
+            }
+        }
+    }
+
+    @Test fun wallpaperColorPreferenceOverridesAutomaticMode() {
+        assertTrue(Scene("night").usesLightText(0,false))
+        assertFalse(Scene("custom",false).usesLightText(1,true))
+        assertTrue(Scene("lake",true).usesLightText(0,false))
+        assertFalse(Scene("mist").usesLightText(2,false))
+        assertTrue(Scene("custom").usesLightText(2,true))
+    }
+
     private val task=Task("math","微积分","学习",45,false,5)
     private val active=FocusState(tasks=listOf(task),device=Device(pomodoro=true,plan=Plan(1,1,2,2,true)))
         .start(at(0),"math")

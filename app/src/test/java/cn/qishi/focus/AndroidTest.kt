@@ -2,6 +2,8 @@ package cn.qishi.focus
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -17,6 +19,20 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35],qualifiers="zh-rCN-w390dp-h844dp-xxhdpi")
 class StorageTest {
+    @Test fun wallpaperMigrationAndPresets() {
+        val scene=Scene("custom",false,true,67,false)
+        val preset=Preset("晚间","学习",true,30,false,Plan(),scene,"关闭",35)
+        val device=Device(scene=scene,presets=listOf(preset),opacity=80)
+        val json=LocalCodec.encode(device)
+        assertEquals(device,LocalCodec.decode(json))
+        json.put("scene",org.json.JSONArray("""["custom",true,true]"""))
+        json.getJSONArray("presets").getJSONObject(0).put("scene",org.json.JSONArray("""["lake",true,true]"""))
+        val restored=LocalCodec.decode(json)
+        assertEquals(Scene("custom",true,true),restored.scene)
+        assertEquals(Scene(),restored.presets.single().scene)
+        assertEquals(80,restored.opacity)
+    }
+
     @Test fun upgradeFromVersionOnePreservesPausedTimerAndHistory() {
         val context=RuntimeEnvironment.getApplication()
         val name="legacy.db"
@@ -114,13 +130,14 @@ class PhoneTest {
     }
     @get:Rule(order=1) val screen = createAndroidComposeRule<MainActivity>()
 
-    private fun capture(name: String) {
+    private fun capture(name: String,dialog:Boolean=false) {
         screen.runOnIdle {
-            val view=screen.activity.window.decorView
+            val view=if(dialog)org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
+                else screen.activity.window.decorView
             val image=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
             view.draw(Canvas(image))
             val dir=File("build/phone-previews").apply { mkdirs() }
-            val preview=Bitmap.createScaledBitmap(image,390,844,true)
+            val preview=Bitmap.createScaledBitmap(image,390,390*image.height/image.width,true)
             File(dir,"$name.png").outputStream().use { preview.compress(Bitmap.CompressFormat.PNG,100,it) }
             preview.recycle()
             image.recycle()
@@ -130,6 +147,68 @@ class PhoneTest {
     private fun tap(text: String) {
         screen.waitUntil(10000) { screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         screen.onNodeWithText(text).performClick()
+    }
+
+    @Test fun previewTransparencyAndFitOnlyApplyAfterConfirmation() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) {store.state.value!=null}
+        screen.onNodeWithContentDescription("更换壁纸").performClick()
+        tap("水墨青山")
+        screen.onNodeWithContentDescription("壁纸透明度调节").performSemanticsAction(
+            androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(47f)}
+        screen.onNodeWithText("47%").assertExists()
+        tap("铺满屏幕")
+        tap("深色")
+        capture("wallpaper",true)
+        tap("全屏预览")
+        tap("返回调整")
+        assertEquals(Scene(),store.state.value!!.device.scene)
+        tap("应用壁纸")
+        screen.waitUntil(10000) {store.state.value?.device?.scene?.id=="mist"}
+        assertEquals(Scene("mist",false,false,47,false),store.state.value!!.device.scene)
+        capture("mist")
+        screen.onNodeWithContentDescription("更换壁纸").performClick()
+        tap("夏日海岸")
+        tap("完整显示")
+        screen.onNodeWithContentDescription("壁纸透明度调节").performSemanticsAction(
+            androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(0f)}
+        tap("应用壁纸")
+        screen.waitUntil(10000) {store.state.value?.device?.scene?.id=="sea"}
+        assertEquals(Scene("sea",false,false,0,true),store.state.value!!.device.scene)
+        capture("sea")
+    }
+
+    @Test fun samePhotoUsesSameRenderingFromBothSources() {
+        val activity=screen.activity
+        val source=File(activity.cacheDir,"lake.webp")
+        activity.resources.openRawResource(R.drawable.lake).use { data->
+            source.outputStream().use {data.copyTo(it)}
+        }
+        val photo=readPhoto(activity,android.net.Uri.fromFile(source))
+        val selected=mutableStateOf(Scene("lake",false,false,33,true))
+        val picture=mutableStateOf(photo)
+        screen.runOnUiThread {
+            activity.setContent { Backdrop(selected.value,false,picture.value) }
+        }
+        fun pixels()=screen.runOnIdle {
+            val view=activity.window.decorView
+            Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888).also {view.draw(Canvas(it))}
+        }
+        val builtIn=pixels()
+        screen.runOnIdle {selected.value=selected.value.copy(id="custom")}
+        assertTrue(builtIn.sameAs(pixels()))
+        screen.runOnIdle {selected.value=selected.value.copy(transparency=100)}
+        val plain=pixels()
+        assertFalse(builtIn.sameAs(plain))
+        assertEquals(plain.getPixel(120,120),plain.getPixel(120,plain.height-120))
+        screen.runOnIdle {
+            picture.value=Bitmap.createBitmap(photo,0,0,photo.width,photo.height,
+                android.graphics.Matrix().apply {setRotate(90f)},true)
+            selected.value=selected.value.copy(transparency=15)
+        }
+        val full=pixels()
+        screen.runOnIdle {selected.value=selected.value.copy(fit=false)}
+        assertFalse(full.sameAs(pixels()))
     }
 
     @Test fun photoSelectionUsesPrivateCopyAndRejectsBadFiles() {

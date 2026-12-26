@@ -2,17 +2,14 @@ package cn.qishi.focus
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import android.content.Context
 import android.graphics.Bitmap
@@ -23,11 +20,20 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import android.graphics.BitmapShader
+import android.graphics.Shader
+import android.graphics.Paint
 import kotlinx.coroutines.*
 import java.io.File
 import java.nio.file.Files
@@ -56,13 +62,16 @@ internal fun readPhoto(context:Context,uri:Uri):Bitmap {
         val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
         BitmapFactory.decodeFile(file.path,options)
         require(options.outMimeType in listOf("image/jpeg","image/png","image/webp") && options.outWidth>0 && options.outHeight>0)
-        while(maxOf(options.outHeight,options.outWidth)/options.inSampleSize.coerceAtLeast(1)>2048) {
-            options.inSampleSize=options.inSampleSize.coerceAtLeast(1)*2
-        }
+        // 1080×2400 等竖图先保留全部像素，再精确缩小，避免按 2 的幂直接损失一半分辨率。
+        var sample=1
+        val longest=maxOf(options.outHeight,options.outWidth)
+        while(longest/sample>4096 || options.outWidth.toLong()*options.outHeight/sample/sample>5_000_000L) sample*=2
+        options.inSampleSize=sample
         options.inJustDecodeBounds=false
         val original=requireNotNull(BitmapFactory.decodeFile(file.path,options))
         val orientation=runCatching { ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION,1) }.getOrDefault(1)
         val transform=Matrix()
+        val scale=minOf(1f,2048f/maxOf(original.width,original.height))
         when(orientation) {
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f,1f)
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> transform.setScale(1f,-1f)
@@ -71,9 +80,12 @@ internal fun readPhoto(context:Context,uri:Uri):Bitmap {
             ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(-90f)
             ExifInterface.ORIENTATION_TRANSPOSE -> {transform.setRotate(90f);transform.postScale(-1f,1f)}
             ExifInterface.ORIENTATION_TRANSVERSE -> {transform.setRotate(-90f);transform.postScale(-1f,1f)}
-            else -> return original
         }
-        return Bitmap.createBitmap(original,0,0,original.width,original.height,transform,true)
+        transform.postScale(scale,scale)
+        if(transform.isIdentity) return original
+        return Bitmap.createBitmap(original,0,0,original.width,original.height,transform,true).also {
+            if(it!==original) original.recycle()
+        }
     } finally { file.delete() }
 }
 internal fun writePhoto(context:Context,image:Bitmap) {
@@ -84,11 +96,72 @@ internal fun writePhoto(context:Context,image:Bitmap) {
     } finally {temp.delete()}
 }
 
+// 只取等比缩放的两个边界：完整可见，或恰好铺满。两种模式均以屏幕中心对齐。
+internal data class WallpaperFrame(val left:Float,val top:Float,val width:Float,val height:Float)
+
+internal fun wallpaperFrame(w:Float,h:Float,iw:Int,ih:Int,fit:Boolean):WallpaperFrame {
+    val scale=if(fit) minOf(w/iw,h/ih) else maxOf(w/iw,h/ih)
+    val width=iw*scale
+    val height=ih*scale
+    return WallpaperFrame((w-width)/2,(h-height)/2,width,height)
+}
+
+private fun soften(bitmap:Bitmap):Bitmap {
+    val ratio=64f/maxOf(bitmap.width,bitmap.height)
+    return Bitmap.createScaledBitmap(bitmap,(bitmap.width*ratio).roundToInt().coerceAtLeast(1),
+        (bitmap.height*ratio).roundToInt().coerceAtLeast(1),true)
+}
+
+@Composable
+private fun PhotoLayer(bitmap:Bitmap,scene:Scene,base:Color) {
+    val soft=remember(bitmap){soften(bitmap)}
+    Box(Modifier.fillMaxSize().drawWithCache {
+        val frame=wallpaperFrame(size.width,size.height,bitmap.width,bitmap.height,scene.fit)
+        fun paintFor(source:Bitmap,mode:Shader.TileMode)=Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            shader=BitmapShader(source,mode,mode).apply {
+                setLocalMatrix(Matrix().apply {
+                    setScale(frame.width/source.width,frame.height/source.height)
+                    postTranslate(frame.left,frame.top)
+                })
+            }
+        }
+        val main=paintFor(if(scene.blur)soft else bitmap,Shader.TileMode.MIRROR)
+        val edges=paintFor(soft,Shader.TileMode.CLAMP)
+        val x=frame.left.coerceAtLeast(0f)
+        val y=frame.top.coerceAtLeast(0f)
+        // 比例不同时用图像边缘的柔和色彩补齐。主图始终保留原始宽高比。
+        val fade=when {
+            y>size.height*.04f -> {
+                val amount=y/size.height
+                Brush.verticalGradient(0f to base.copy(alpha=.8f),amount to Color.Transparent,
+                    1-amount to Color.Transparent,1f to base.copy(alpha=.8f))
+            }
+            x>size.width*.04f -> {
+                val amount=x/size.width
+                Brush.horizontalGradient(0f to base.copy(alpha=.8f),amount to Color.Transparent,
+                    1-amount to Color.Transparent,1f to base.copy(alpha=.8f))
+            }
+            else -> null
+        }
+        onDrawBehind {
+            drawIntoCanvas { canvas ->
+                val w=size.width
+                val h=size.height
+                if(fade==null) canvas.nativeCanvas.drawRect(0f,0f,w,h,main)
+                else {
+                    canvas.nativeCanvas.drawRect(0f,0f,w,h,edges)
+                    canvas.nativeCanvas.drawRect(x,y,w-x,h-y,main)
+                }
+            }
+            if(fade!=null) drawRect(fade)
+        }
+    })
+}
+
 @Composable
 fun Backdrop(scene:Scene,dark:Boolean,photo:Bitmap?,modifier:Modifier=Modifier.fillMaxSize()) {
-    val lake=scene.id=="lake"
-    val cream=Color(0xFFFFEFE1)
-    Box(modifier.background(cream)) {
+    val base=if(dark) Color(0xFF101725) else Color(0xFFFFFCF6)
+    Box(modifier.background(base)) {
         val full=Modifier.fillMaxSize()
         when(scene.id) {
             "paper" -> Canvas(full.background(Color(0xFFF5F4EE))) {
@@ -100,21 +173,30 @@ fun Backdrop(scene:Scene,dark:Boolean,photo:Bitmap?,modifier:Modifier=Modifier.f
                 }
             }
             "glow" -> Box(full.background(Brush.linearGradient(listOf(Color(0xFFA9CEF6),Color(0xFFF4E5FF),Color(0xFFFFD5B1)))))
-            "custom" -> if(photo!=null) {
-                val image=remember(photo,scene.blur) {
-                    if(!scene.blur) photo else Bitmap.createScaledBitmap(photo,42,(42f*photo.height/photo.width).toInt().coerceIn(1,128),true)
-                }
-                Image(image.asImageBitmap(),null,full,contentScale=ContentScale.Crop)
-            }
             else -> {
-                val res=when(scene.id){"sea"->R.drawable.sea;"mist"->R.drawable.mist;"night"->R.drawable.night;else->R.drawable.lake}
-                Image(painterResource(res),null,if(lake) Modifier.fillMaxWidth().fillMaxHeight(.75f).align(Alignment.BottomCenter) else full,
-                    alignment=BiasAlignment(.38f,1f),contentScale=ContentScale.Crop)
+                val res=when(scene.id) {
+                    "sea" -> R.drawable.sea
+                    "mist" -> R.drawable.mist
+                    "night" -> R.drawable.night
+                    "custom" -> null
+                    else -> R.drawable.lake
+                }
+                val resources=LocalContext.current.resources
+                val image=if(res==null) photo else remember(resources,res){BitmapFactory.decodeResource(resources,res)}
+                if(image!=null) PhotoLayer(image,scene,base)
             }
         }
-        if(lake) Box(full.background(Brush.verticalGradient(0f to cream,.28f to cream,.62f to cream.copy(alpha=0f))))
-        if(dark) Box(full.background(Brush.verticalGradient(listOf(Color(0xCF101725),Color(0x8D101725)))))
-        else if(scene.id=="custom" || scene.id=="sea") Box(full.background(Brush.verticalGradient(listOf(Color(0xCCFFFCF6),Color(0x88FFFCF6)))))
+        // 透明度只作用于背景，计时器和按钮不参与混合。
+        Box(full.background(base.copy(alpha=scene.transparency/100f)))
+    }
+}
+
+@Composable
+private fun WallpaperPreview(scene:Scene,dark:Boolean,image:Bitmap?,modifier:Modifier,large:Boolean=false) {
+    Box(modifier) {
+        Backdrop(scene,dark,image)
+        Text("25:00",Modifier.align(BiasAlignment(0f,-.56f)),fontWeight=FontWeight.Medium,
+            fontSize=if(large)86.sp else 28.sp,color=if(dark)Color.White else Color(0xFF392E35))
     }
 }
 
@@ -135,27 +217,75 @@ fun WallpaperSheet(s:FocusState,store:FocusStore,photo:Bitmap?,onPhoto:(Bitmap?)
             finally {busy=false}
         }
     }
+    val window=LocalWindowInfo.current.containerSize
+    val ratio=if(window.width>0 && window.height>0)window.width.toFloat()/window.height else 9f/20f
+    val night=draft.usesLightText(s.device.theme,isSystemInDarkTheme())
+    var enlarged by remember { mutableStateOf(false) }
     Sheet("更换壁纸",{if(!busy)close()}) {
-        val night=s.device.theme==1 || (s.device.theme==2 && isSystemInDarkTheme()) || draft.id=="night" || (draft.id=="custom" && draft.lightText)
-        Box(Modifier.fillMaxWidth().height(126.dp).clip(Round),contentAlignment=Alignment.Center) {
-            Backdrop(draft,night,image)
-            Text("25:00",fontSize=42.sp,fontWeight=FontWeight.Medium,color=if(night)Color.White else Color(0xFF392E35))
-        }
-        for(pair in scenes.keys.take(6).chunked(2)) Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            for(key in pair) FilterChip(draft.id==key,{draft=draft.copy(id=key)},label={Text(scenes.getValue(key))},modifier=Modifier.weight(1f))
-        }
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            TextButton({pick.launch(arrayOf("image/jpeg","image/png","image/webp"))},enabled=!busy){Text(if(image==null)"选择图片" else "更换图片")}
-            if(image!=null) {
-                TextButton({draft=draft.copy(id="custom")}){Text("我的图片")}
-                TextButton({image=null;if(draft.id=="custom")draft=Scene()}){Text("移除")}
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(14.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(270.dp),contentAlignment=Alignment.Center) {
+                WallpaperPreview(draft,night,image,Modifier.aspectRatio(ratio).clip(RoundedCornerShape(16.dp))
+                    .border(1.dp,Muted.copy(alpha=.24f),RoundedCornerShape(16.dp))
+                    .clickable {enlarged=true}.semantics {contentDescription="全屏预览壁纸"})
+            }
+            Column(Modifier.weight(1.1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                for((key,label) in scenes) {
+                    if(key=="custom" && image==null) continue
+                    val selected=key==draft.id
+                    Row(Modifier.fillMaxWidth().clip(CircleShape)
+                        .background(if(selected) Peach else Color.Transparent)
+                        .clickable {draft=draft.copy(id=key)}
+                        .padding(horizontal=10.dp).heightIn(min=40.dp),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        Text(label,Modifier.weight(1f),fontSize=14.sp,
+                            color=if(selected) Accent else Ink,fontWeight=if(selected)FontWeight.Bold else FontWeight.Normal)
+                        if(selected) Glyph(R.drawable.ic_check,"已选",16)
+                    }
+                }
             }
         }
-        if(draft.id=="custom") Row(verticalAlignment=Alignment.CenterVertically) {
-            Checkbox(draft.lightText,{draft=draft.copy(lightText=it)});Text("浅色文字")
-            Checkbox(draft.blur,{draft=draft.copy(blur=it)});Text("虚化")
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            OutlinedButton({pick.launch(arrayOf("image/jpeg","image/png","image/webp"))},enabled=!busy) {
+                Text(if(image==null)"选择图片" else "更换图片")
+            }
+            if(image!=null) TextButton({
+                image=null
+                if(draft.id=="custom") draft=draft.copy(id="lake")
+            },enabled=!busy){Text("移除")}
+            Spacer(Modifier.weight(1f))
+            TextButton({enlarged=true}){Text("全屏预览")}
         }
-        Text("支持 JPG、PNG、WebP，最大 15 MB。仅在手机保留一张图片，应用后生效。",color=Muted,fontSize=12.sp)
+        Column {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("壁纸透明度",Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.SemiBold)
+                Text("${draft.transparency}%",color=Accent,fontWeight=FontWeight.Bold)
+            }
+            Slider(draft.transparency.toFloat(),{draft=draft.copy(transparency=it.roundToInt())},
+                Modifier.semantics {contentDescription="壁纸透明度调节"},valueRange=0f..100f)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                Text("原图",color=Muted,fontSize=12.sp)
+                Text("纯色背景",color=Muted,fontSize=12.sp)
+            }
+        }
+        if(draft.id!="glow" && draft.id!="paper") {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.SpaceBetween) {
+                Segments(listOf("完整显示","铺满屏幕"),if(draft.fit)0 else 1){draft=draft.copy(fit=it==0)}
+                Row(Modifier.clip(CircleShape).clickable {draft=draft.copy(blur=!draft.blur)}.padding(end=4.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(draft.blur,null,Modifier.padding(5.dp))
+                    Text("虚化",fontSize=13.sp)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.SpaceBetween) {
+            Text("文字颜色",fontSize=14.sp)
+            val options=listOf(null,false,true)
+            Segments(listOf("自动","深色","浅色"),options.indexOf(draft.lightText)){draft=draft.copy(lightText=options[it])}
+        }
+        Text("JPG、PNG 或 WebP，最大 15 MB。自选图片仅保存在本机，应用后生效。",color=Muted,fontSize=12.sp)
         Button({
             val selected=draft
             val chosen=image
@@ -172,5 +302,13 @@ fun WallpaperSheet(s:FocusState,store:FocusStore,photo:Bitmap?,onPhoto:(Bitmap?)
                 finally {busy=false}
             }
         },Modifier.fillMaxWidth(),enabled=!busy && (draft.id!="custom" || image!=null)){Text(if(busy)"处理中…" else "应用壁纸")}
+    }
+    if(enlarged) Dialog({enlarged=false},properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+        Box(Modifier.fillMaxSize().clickable {enlarged=false}) {
+            WallpaperPreview(draft,night,image,Modifier.fillMaxSize(),large=true)
+            Button({enlarged=false},Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom=28.dp)){
+                Text("返回调整")
+            }
+        }
     }
 }
