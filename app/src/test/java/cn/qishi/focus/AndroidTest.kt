@@ -149,6 +149,132 @@ class PhoneTest {
         screen.onNodeWithText(text).performClick()
     }
 
+    @Test fun allBadgesInDarkThemeAndTimerContinuity() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) { store.state.value!=null }
+        val today=java.time.LocalDate.now()
+        val records=(0L..199L).map { n->
+            val time=today.minusDays(n).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            Record("day"+n,time,9000L,1500,"学习",Review(note="复盘"))
+        }
+        store.update { it.copy(device=it.device.copy(theme=1),records=records,reminder="silent") }
+        screen.waitUntil(10000) { store.state.value!!.records.size==200 }
+        tap("开始专注")
+        screen.waitUntil(10000) { store.state.value!!.active!=null }
+        val running=store.state.value!!.active
+        screen.onNodeWithContentDescription("我的成就").performClick()
+        screen.onNodeWithText("全部徽章已点亮").assertExists()
+        capture("achievements-dark",true)
+        screen.onNode(hasScrollToIndexAction()).performScrollToIndex(6)
+        screen.onNodeWithText("百篇心得").assertExists()
+        capture("achievements-collection",true)
+        tap("百篇心得")
+        screen.onNodeWithText("专注复盘 100 次").assertExists()
+        screen.onNodeWithContentDescription("关闭").performClick()
+        screen.onNodeWithContentDescription("关闭成就").performClick()
+        assertEquals(running,store.state.value!!.active)
+        screen.onNodeWithText("暂停").assertExists()
+    }
+
+    @Test fun openGalleryFilterBadgesAndVisitHistory() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) { store.state.value!=null }
+        screen.onNodeWithContentDescription("我的成就").performClick()
+        capture("achievements-empty",true)
+        tap("已解锁")
+        screen.onNodeWithText("保存第一次专注，点亮「初见」。").assertExists()
+        screen.onNodeWithContentDescription("关闭成就").performClick()
+        val today=java.time.LocalDate.now()
+        val rows=(0L..6L).map { n->
+            val time=today.minusDays(n).atTime(0,0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            Record("day"+n,time,7200L,1500,"学习",Review(note="复盘",rating=5))
+        }
+        store.update { it.copy(records=rows) }
+        screen.waitUntil(10000) { store.state.value!!.records.size==7 }
+        screen.waitUntil(5000) { screen.onAllNodesWithText("查看我的成就  ›").fetchSemanticsNodes().isNotEmpty() }
+        capture("achievement-unlock")
+        tap("查看我的成就  ›")
+        screen.onNodeWithText("初见").assertExists()
+        capture("achievements",true)
+        tap("未解锁")
+        screen.onNodeWithText("初见").assertDoesNotExist()
+        tap("渐入佳境")
+        screen.onNodeWithText("还差 3 次").assertExists()
+        capture("achievement-locked",true)
+        tap("返回成就")
+        tap("已解锁")
+        tap("初见")
+        val day=today.minusDays(6).format(dateFormat)
+        screen.onNodeWithText(day+" 解锁").assertExists()
+        capture("achievement-detail",true)
+        tap("查看解锁当天的记录")
+        screen.onNodeWithText("共 1 次 · 2小时").assertExists()
+        tap("重置")
+        screen.onNodeWithContentDescription("我的成就").performClick()
+        tap("初见")
+        tap("查看解锁当天的记录")
+        screen.onNodeWithText("共 1 次 · 2小时").assertExists()
+        tap("专注")
+        screen.onNodeWithText("查看我的成就  ›").assertDoesNotExist()
+        assertEquals(rows,store.state.value!!.records)
+    }
+
+    @Test fun reorderAndRestorePlan() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) { store.state.value!=null }
+        val today=java.time.LocalDate.now()
+        val task=Task("a","阅读","学习",30,false,1,Schedule(today.toString(),interval=1,priority=2))
+        val other=task.copy(id="b",title="练习",created=0)
+        store.update { it.copy(tasks=listOf(task,other)) }
+        screen.waitUntil(10000) { store.state.value?.tasks?.size==2 }
+        tap("任务")
+        screen.waitForIdle()
+        screen.onNodeWithContentDescription("拖动排序阅读").performTouchInput {
+            swipe(center,center.copy(y=center.y+height*3.2f),durationMillis=500)
+        }
+        screen.waitUntil(5000) { store.state.value!!.tasks.first().schedule!!.rank==2 }
+        capture("plan-order")
+        screen.onAllNodesWithText("移至明天")[0].performClick()
+        screen.waitUntil(5000) { store.state.value!!.tasks.last().schedule!!.defer.isNotEmpty() }
+        tap("待办")
+        tap("撤销顺延")
+        screen.waitUntil(5000) { store.state.value!!.tasks.last().schedule!!.defer.isEmpty() }
+    }
+
+    @Test fun dailyTasksAndWeeklyImage() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) { store.state.value!=null }
+        tap("任务")
+        tap("新建任务")
+        screen.onAllNodes(hasSetTextAction())[0].performTextInput("读书")
+        tap("每天")
+        tap("高")
+        capture("plan-editor",true)
+        tap("保存任务")
+        screen.waitUntil(10000) { store.state.value?.tasks?.firstOrNull()?.schedule?.interval==1 }
+        val data=store.state.value!!
+        assertEquals(2,data.tasks.single().schedule!!.priority)
+        assertEquals(data.tasks,Backup.parse(Backup.export(data)).tasks)
+        tap("移至明天")
+        screen.waitUntil(10000) { store.state.value!!.tasks.single().schedule!!.defer.isNotEmpty() }
+        val today=java.time.LocalDate.now()
+        val first=Period.WEEK.first(today)
+        val start=first.atTime(9,0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val row=Record("r1",start,3600,1500,"阅读",Review(data.tasks.single().id,"",5))
+        val previous=row.copy(id="r2",start=start-7*86400000L,seconds=1800)
+        val records=listOf(row,previous)
+        store.update { it.copy(records=records) }
+        screen.waitUntil(10000) { store.state.value!!.records.size==2 }
+        tap("统计")
+        tap("周")
+        screen.onNodeWithText("较上周同期增加 100%").assertExists()
+        capture("weekly")
+        val report=Weekly(store.state.value!!,first,today)
+        val file=File("build/phone-previews/weekly-export.png")
+        file.outputStream().use(report::export)
+        assertEquals(1080,android.graphics.BitmapFactory.decodeFile(file.path).width)
+    }
+
     @Test fun previewTransparencyAndFitOnlyApplyAfterConfirmation() {
         val store=(screen.activity.application as FocusApp).store
         screen.waitUntil(10000) {store.state.value!=null}
@@ -231,7 +357,7 @@ class PhoneTest {
     @Test fun pomodoroPresetAndBreak() {
         val store=(screen.activity.application as FocusApp).store
         screen.waitUntil(10000) { store.state.value != null }
-        tap("番茄钟")
+        tap("循环钟")
         screen.waitUntil(10000) { store.state.value?.device?.pomodoro==true }
         tap("专注预设")
         screen.onNode(hasSetTextAction()).performTextInput("上午自习")

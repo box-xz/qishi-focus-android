@@ -10,8 +10,8 @@ android {
         applicationId = "cn.qishi.focus"
         minSdk = 26
         targetSdk = 37
-        versionCode = 15
-        versionName = "1.4.1"
+        versionCode = 17
+        versionName = "1.6.0"
     }
     buildFeatures { compose = true }
     testOptions.unitTests.isIncludeAndroidResources = true

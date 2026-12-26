@@ -3,7 +3,8 @@ package cn.qishi.focus
 import java.time.LocalDate
 import java.util.UUID
 
-data class Task(val id:String, val title:String, val category:String, val estimate:Int, val done:Boolean, val created:Long)
+data class Task(val id:String, val title:String, val category:String, val estimate:Int, val done:Boolean, val created:Long,
+                val schedule:Schedule?=null)
 data class Review(val taskId:String?=null, val note:String="", val rating:Int=0) {
     fun clean() = copy(note=note.trim()).takeUnless { it.taskId==null && it.rating==0 && it.note.isEmpty() }
 }
@@ -69,28 +70,18 @@ fun FocusState.advance(now:Moment):Pair<FocusState,String>? {
 }
 private fun Session.waitForNext() = copy(since=null,accrued=0,target=cycle!!.plan.focus*60L,cycle=cycle.copy(phase="ready"))
 
-data class DayTotal(val count:Int=0,val seconds:Long=0)
-class Habits(records:List<Record>,val today:LocalDate,val goal:Long) {
-    val days=records.groupBy { it.date() }.mapValues { DayTotal(it.value.size,it.value.sumOf(Record::seconds)) }
-    val current:Int
-    val best:Int
-    val week:Int
+data class DayTotal(val count:Int=0,val seconds:Long=0,val targets:Int=0,val reviews:Int=0)
+class Habits(records:List<Record>,val today:LocalDate,val goal:Long,zone:java.time.ZoneId=java.time.ZoneId.systemDefault()) {
+    val days=records.groupBy { it.date(zone) }.mapValues { (_,rows)->
+        DayTotal(rows.size, rows.sumOf(Record::seconds), rows.count { it.reached },
+            rows.count { r -> r.review?.let { it.rating>0 || it.note.isNotBlank() }==true })
+    }
+    val achievements=Achievements(days,today,goal)
+    val current get() = achievements.currentGoals
+    val best get() = achievements.bestGoals
+    val week get() = achievements.weekGoals
     val todayTotal get() = days[today] ?: DayTotal()
     fun percent(seconds:Long) = if(seconds>=goal) 100 else (100*seconds/goal).toInt()
-    init {
-        val met=days.keys.filter { it<=today && days.getValue(it).seconds>=goal }.sorted()
-        var last:LocalDate?=null
-        var run=0
-        var longest=0
-        for (d in met) {
-            run=if(d.minusDays(1)==last) run+1 else 1
-            longest=maxOf(longest,run)
-            last=d
-        }
-        current=if(last==today || last==today.minusDays(1)) run else 0
-        best=longest
-        week=met.count { it>=Period.WEEK.first(today) }
-    }
 }
 
 class Merge(local:FocusState, other:FocusState) {

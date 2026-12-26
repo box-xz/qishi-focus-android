@@ -5,6 +5,33 @@ import org.junit.Test
 import java.time.LocalDate
 
 class FeaturesTest {
+    @Test fun plansAndWeeklyComparison() {
+        val monday=LocalDate.of(2026,12,28)
+        val day=monday.plusDays(2)
+        val item=task.copy(schedule=Schedule(day.toString(),"",7,2))
+        assertTrue(item.planned(day))
+        assertFalse(item.planned(day.plusDays(1)))
+        val completed=item.mark(day,true)
+        assertTrue(completed.finished(day))
+        assertTrue(completed.planned(day.plusWeeks(1)))
+        assertFalse(completed.finished(day.plusWeeks(1)))
+        val delayed=item.copy(schedule=item.schedule!!.copy(defer=day.plusDays(1).toString()))
+        assertFalse(delayed.planned(day))
+        assertTrue(delayed.planned(day.plusDays(1)))
+        val other=task.copy(id="t2")
+        val list=listOf(item,other)
+        val reordered=FocusState(tasks=list).reorder(list,1,0)
+        assertEquals("t2",reordered.tasks.sortedWith(taskOrder(day)).first().id)
+        val zone=java.time.ZoneId.of("Asia/Shanghai")
+        fun row(n:Long,sec:Long,rating:Int=0)=Record(n.toString(),monday.plusDays(n).atTime(9,15)
+            .atZone(zone).toInstant().toEpochMilli(),sec,0,"阅读",Review(rating=rating))
+        val report=Weekly(FocusState(dailyGoal=60,records=listOf(row(-7,3600),row(-4,7200),
+            row(0,3600,5),row(2,1800,4))),monday,day,zone)
+        assertEquals("较上周同期增加 50%",report.change)
+        assertEquals("1 / 3 天",report.lines[1].second)
+        assertEquals("08:00–10:00 · 4.5 分（2 次）",report.lines.last().second)
+    }
+
     @Test fun completeImageOrMinimumFillForAnyAspectRatio() {
         for ((w,h) in listOf(390f to 844f, 360f to 800f, 840f to 390f)) {
             for ((iw,ih) in listOf(841 to 1870,1600 to 900,1024 to 1024,450 to 2400)) {

@@ -15,6 +15,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import java.util.UUID
+import java.time.LocalDate
+import android.app.DatePickerDialog
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 
 @Composable
@@ -55,27 +60,61 @@ fun ReviewInput(tasks:List<Task>, initial:Review?, onSave:((Review?)->Unit)?=nul
 }
 
 @Composable
-fun TaskEditor(task:Task?, s:FocusState, store:FocusStore, close:()->Unit, select:Boolean=false, created:(String)->Unit={}) {
+private fun DateField(label:String, value:String, change:(String)->Unit) {
+    val context=LocalContext.current
+    val d=if(value.isEmpty()) LocalDate.now() else LocalDate.parse(value)
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f),fontSize=14.sp)
+        TextButton({
+            DatePickerDialog(context,{ _,y,m,day->change(LocalDate.of(y,m+1,day).toString()) },
+                d.year,d.monthValue-1,d.dayOfMonth).show()
+        }) { Text(if(value.isEmpty()) "未设置" else d.format(dateFormat)) }
+        if(value.isNotEmpty()) IconButton({change("")}) { Glyph(R.drawable.ic_x,"清除"+label,15) }
+    }
+}
+
+@Composable
+fun TaskEditor(task:Task?, s:FocusState, store:FocusStore, close:()->Unit, select:Boolean=false, created:(Task)->Unit={}) {
     var title by rememberSaveable { mutableStateOf(task?.title ?: "") }
     var category by rememberSaveable { mutableStateOf(task?.category ?: s.category) }
     var estimate by rememberSaveable { mutableStateOf(task?.estimate?.takeIf { it>0 }?.toString() ?: "") }
+    val p=task?.schedule
+    var day by rememberSaveable { mutableStateOf(p?.day ?: if(task==null) LocalDate.now().toString() else "") }
+    var due by rememberSaveable { mutableStateOf(p?.due ?: "") }
+    var priority by rememberSaveable { mutableIntStateOf(p?.priority ?: 1) }
+    val periods=listOf(0,1,7)
+    var interval by rememberSaveable { mutableIntStateOf(p?.interval ?: 0) }
+    val start=if(interval>0 && day.isEmpty()) LocalDate.now().toString() else day
+    val valid=due.isEmpty() || due>=start
     var remove by remember { mutableStateOf(false) }
     Sheet(if(task==null)"新建任务" else "编辑任务",close) {
         OutlinedTextField(title,{if(it.length<=100) title=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("任务名称")})
         Categories(category,listOf("")+s.categories+category,Modifier.fillMaxWidth()){category=it}
         NumberBox("预计分钟，可分多次完成",estimate,Modifier.fillMaxWidth()){estimate=it}
+        Column {
+            DateField("计划日期",day){ day=it }
+            DateField("截止日期",due){ due=it }
+        }
+        if(!valid) Text("截止日期不能早于计划日期",color=MaterialTheme.colorScheme.error)
+        Text("重复",fontSize=14.sp)
+        Segments(listOf("不重复","每天","每周"),periods.indexOf(interval)){interval=periods[it]}
+        if(interval>0) Text("从计划日开始重复，未选日期则从今天开始。每次单独勾选，预计用时按每次计算。",color=Muted,fontSize=12.sp)
+        Text("优先级",fontSize=14.sp)
+        Segments(listOf("低","普通","高"),priority){priority=it}
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
             if(task!=null) TextButton({remove=true}) {Text("删除任务")}
             Button({
                 val row=Task(task?.id ?: UUID.randomUUID().toString(),title.trim(),category,estimate.toIntOrNull() ?: 0,
-                    task?.done ?: false,task?.created ?: System.currentTimeMillis())
+                    task?.done==true && interval==0,task?.created ?: System.currentTimeMillis(),
+                    Schedule(start,due,interval,priority,p?.rank ?: 0,p?.checked ?: "",
+                        if(p!=null && start==p.day && interval==p.interval && (due.isEmpty() || due>=p.defer)) p.defer else ""))
                 store.update { old ->
                     if(task==null) old.copy(tasks=listOf(row)+old.tasks,category=if(select) row.category else old.category)
                     else old.copy(tasks=old.tasks.map { if(it.id==row.id) row else it })
                 }
                 close()
-                if(task==null) created(row.id)
-            },enabled=title.isNotBlank() && (estimate.isEmpty() || estimate.toIntOrNull() in 1..60000)) {Text("保存任务")}
+                if(task==null) created(row)
+            },enabled=valid && title.isNotBlank() && (estimate.isEmpty() || estimate.toIntOrNull() in 1..60000)) {Text("保存任务")}
         }
     }
     if(remove && task!=null) AlertDialog({remove=false},title={Text("删除任务？")},
@@ -85,45 +124,115 @@ fun TaskEditor(task:Task?, s:FocusState, store:FocusStore, close:()->Unit, selec
 }
 
 @Composable
-fun TasksPage(s:FocusState,store:FocusStore,start:(Task)->Unit,history:(String)->Unit,back:()->Unit) {
+fun TasksPage(s:FocusState,today:LocalDate,store:FocusStore,start:(Task)->Unit,history:(String)->Unit,back:()->Unit) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     val groups=remember(s.records) { s.records.groupBy { it.review?.taskId } }
-    val pending=s.tasks.count { !it.done }
-    val rows=s.tasks.filter { filter==2 || it.done==(filter==1) }
+    val daily=remember(s.records,today) { s.records.filter { it.date()==today } }
+    val planned=s.tasks.filter { it.planned(today) }
+    val done=s.tasks.count { it.finished(today) }
+    val rows=when(filter) {
+        0 -> planned
+        1 -> s.tasks.filterNot { it.finished(today) }
+        2 -> s.tasks.filter { it.finished(today) }
+        else -> s.tasks
+    }.sortedWith(taskOrder(today))
+    val list=rememberLazyListState()
+    var target by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(filter) { list.scrollToItem(0) }
     Column(Modifier.panel().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Text("专注任务",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=21.sp)
+            Text("今日计划",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=21.sp)
             Button({editor=""}) { Text("新建任务") }
         }
-        Segments(listOf("待办 $pending","已完成 ${s.tasks.size-pending}","全部"),filter){filter=it}
-        if (s.active!=null) TextButton(back){Text("正在计时 · 返回专注")}
-        if(rows.isEmpty()) Text(if(filter==1)"暂时没有已完成的任务" else "写下下一件想做的事",Modifier.padding(vertical=28.dp),color=Muted)
-        LazyColumn(Modifier.weight(1f,false)) {
-            items(rows,key={it.id}) { t ->
+        val seconds=daily.sumOf { it.seconds }
+        Column(Modifier.fillMaxWidth().background(Soft,RoundedCornerShape(16.dp)).padding(14.dp),
+            verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                Text("已完成 "+planned.count { it.finished(today) }+" / "+planned.size+" 项",fontWeight=FontWeight.SemiBold)
+                Text("${today.monthValue} 月 ${today.dayOfMonth} 日",fontSize=14.sp,color=Muted)
+            }
+            LinearProgressIndicator(progress={ (seconds/(s.dailyGoal*60f)).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+            Text("今日已专注 "+duration(seconds)+" / 目标 "+duration(s.dailyGoal*60L),fontSize=13.sp,color=Muted)
+        }
+        Row(Modifier.fillMaxWidth().clip(CircleShape).background(Soft).padding(4.dp)) {
+            listOf("今日","待办","已完成","全部").forEachIndexed { i,label ->
+                Box(Modifier.weight(1f).clip(CircleShape).background(if(filter==i) Paper else Color.Transparent)
+                    .clickable { filter=i }.padding(vertical=9.dp),contentAlignment=Alignment.Center) {
+                    Text(label,color=if(filter==i) Accent else Muted,fontSize=14.sp)
+                }
+            }
+        }
+        if(s.active!=null) TextButton(back){Text("正在计时 · 返回专注")}
+        if(rows.isEmpty()) Text(when(filter) {
+            0->if(s.tasks.size>done) "今天还没有安排，可从待办中加入任务" else "写下今天想做的事"
+            2->"暂时没有已完成的任务"
+            else->"暂无任务"
+        },Modifier.padding(vertical=24.dp),color=Muted)
+        LazyColumn(Modifier.weight(1f,false),state=list) {
+            itemsIndexed(rows,key={_,t->t.id}) { index,t ->
                 val linked=groups[t.id].orEmpty()
-                val total=linked.sumOf { it.seconds }
+                val total=linked.sumOf { if(t.recurring && it.date()!=today) 0L else it.seconds }
                 val locked=t.id==s.active?.taskId
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Checkbox(t.done,{ done->store.update { old->old.copy(tasks=old.tasks.map { if(it.id==t.id) it.copy(done=done) else it }) } },enabled=!locked)
-                    Text(t.title,Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                val checked=t.finished(today)
+                val p=t.schedule ?: Schedule()
+                Row(Modifier.fillMaxWidth().background(if(target==index) Soft else Color.Transparent),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    if(rows.size>1) Box(Modifier.size(32.dp,46.dp).semantics { contentDescription="拖动排序"+t.title }
+                        .pointerInput(rows,filter) {
+                            var y=0f
+                            detectDragGestures(onDragStart={
+                                val item=list.layoutInfo.visibleItemsInfo.firstOrNull { it.index==index }
+                                if(item!=null) { y=item.offset+item.size/2f; target=index }
+                            },onDragEnd={
+                                val to=target
+                                target=-1
+                                if(to>=0 && to!=index) store.update { it.reorder(rows,index,to) }
+                            },onDragCancel={target=-1}) { change,amount->
+                                change.consume()
+                                y+=amount.y
+                                list.layoutInfo.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset+it.size/2f-y) }
+                                    ?.index?.let { if(rows.getOrNull(it)?.finished(today)==checked) target=it }
+                            }
+                        },contentAlignment=Alignment.Center) { Text("≡",color=Muted,fontSize=23.sp) }
+                    Checkbox(checked,{ value->store.update { old->old.changeTask(t.id) { it.mark(today,value) } } },enabled=!locked)
+                    Text(t.title,Modifier.weight(1f),fontWeight=FontWeight.SemiBold,color=if(checked) Muted else Ink)
                     IconButton({editor=t.id},enabled=!locked){Glyph(R.drawable.ic_pencil,"编辑任务",16)}
                 }
-                Text(t.category.categoryLabel()+" · "+duration(total)+if(t.estimate>0)" / 预计${duration(t.estimate*60L)}" else "",
-                    color=Muted,fontSize=13.sp)
+                val label=p.label(today,checked)
+                if(label.isNotEmpty()) Text(label,color=Accent,fontSize=13.sp)
+                Text((if(t.recurring)"今日 · " else "")+t.category.categoryLabel()+" · "+duration(total)+
+                    if(t.estimate>0)" / 预计${duration(t.estimate*60L)}" else "",color=Muted,fontSize=13.sp)
                 if(t.estimate>0) LinearProgressIndicator(progress={ (total/(t.estimate*60f)).coerceIn(0f,1f) },
                     modifier=Modifier.fillMaxWidth().padding(top=8.dp))
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    TextButton({history(t.id)},enabled=linked.isNotEmpty()){Text("${linked.size} 次专注")}
+                    if(linked.isNotEmpty()) TextButton({history(t.id)}){Text("${linked.size} 次专注",fontSize=13.sp)}
+                    if(!locked && !checked) {
+                        if(t.planned(today) && (!t.recurring || p.due.isEmpty() || p.due>today.toString())) {
+                            TextButton({store.update { old->old.changeTask(t.id) {
+                                it.copy(schedule=p.copy(defer=today.plusDays(1).toString()))
+                            } }}) { Text("移至明天",fontSize=13.sp) }
+                        } else if(p.defer>today.toString()) {
+                            TextButton({store.update { old->old.changeTask(t.id) {
+                                it.copy(schedule=p.copy(defer=""))
+                            } }}) { Text("撤销顺延",fontSize=13.sp) }
+                        } else if(!t.planned(today) && !t.recurring) {
+                            TextButton({store.update { old->old.changeTask(t.id) {
+                                it.copy(schedule=p.copy(day=today.toString(),defer=""))
+                            } }}) { Text("加入今天",fontSize=13.sp) }
+                        }
+                    }
                     Spacer(Modifier.weight(1f))
-                    if(!t.done) TextButton({if(locked) back() else start(t)},enabled=s.active==null || locked) {
+                    if(!checked) TextButton({if(locked) back() else start(t)},enabled=s.active==null || locked) {
                         Text(if(locked)"计时中" else "开始专注")
                     }
                 }
                 HorizontalDivider(color=Soft)
             }
         }
-        if(rows.isNotEmpty()) Text("使用专注页当前的计时模式，勾选即完成任务。",fontSize=12.sp,color=Muted)
+        if(rows.isNotEmpty()) Text(if(rows.size>1)"拖动左侧手柄排序，勾选即完成任务。" else "使用专注页当前的计时模式，勾选即完成任务。",fontSize=12.sp,color=Muted)
     }
-    editor?.let { id->TaskEditor(s.tasks.find { it.id==id },s,store,{editor=null}){filter=0} }
+    editor?.let { id->TaskEditor(s.tasks.find { it.id==id },s,store,{editor=null}){created->
+        if(filter==2 || !created.planned(today)) filter=1
+    } }
 }

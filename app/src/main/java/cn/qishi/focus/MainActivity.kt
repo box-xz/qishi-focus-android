@@ -147,6 +147,7 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
     var popup by rememberSaveable { mutableStateOf("") }
     var zen by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    var historyVisit by rememberSaveable { mutableIntStateOf(0) }
     var historyDay by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     var historyTask by rememberSaveable { mutableStateOf<String?>(null) }
     var sound by rememberSaveable { mutableStateOf("关闭") }
@@ -156,11 +157,14 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
     val view=LocalView.current
     val a=s.active
     val activeTask=if(a!=null) a.taskId else chosen
-    val task=s.tasks.find { it.id==activeTask && !it.done }
     val d=s.device
     var now by remember {mutableStateOf(moment(store.boot))}
-    val today=java.time.Instant.ofEpochMilli(now.wall).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-    val habits=remember(s.records,today,s.dailyGoal){Habits(s.records,today,s.dailyGoal*60L)}
+    val zone=java.time.ZoneId.systemDefault()
+    val today=java.time.Instant.ofEpochMilli(now.wall).atZone(zone).toLocalDate()
+    val task=s.tasks.find { it.id==activeTask && (a!=null || !it.finished(today)) }
+    val habits=remember(s.records,today,s.dailyGoal,zone){Habits(s.records,today,s.dailyGoal*60L,zone)}
+    val canAnnounce=visible && !zen && popup.isEmpty() && tab==0 && (a==null || a.cycle?.onBreak==true)
+    var pendingMedals by rememberAchievementNotice(habits.achievements,canAnnounce,popup=="我的成就")
     val request=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if(!it) store.message("未开启通知，仍可在应用内查看计时")
     }
@@ -184,6 +188,7 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
         close()
     }
     fun navigate(page:Int,day:LocalDate?=null,id:String?=null) {
+        if(page==4) historyVisit++
         historyDay=day;historyTask=id;tab=page
     }
     LaunchedEffect(visible,a,s.overtime) {
@@ -211,7 +216,8 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
         horizontalAlignment=Alignment.CenterHorizontally) {
         if(!zen) Row(Modifier.fillMaxWidth().height(54.dp),verticalAlignment=Alignment.CenterVertically) {
             Image(painterResource(R.drawable.sunset),null,Modifier.size(28.dp))
-            Text("栖时专注",Modifier.padding(start=6.dp).weight(1f),fontWeight=FontWeight.Bold,fontSize=18.sp)
+            Text("栖时专注",Modifier.padding(start=6.dp).weight(1f),fontWeight=FontWeight.Bold,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            IconButton({popup="我的成就"}){Glyph(R.drawable.ic_medal,"我的成就",22)}
             IconButton({popup="壁纸"}){Glyph(R.drawable.ic_image,"更换壁纸",21)}
             IconButton({popup="声音"}){Glyph(R.drawable.ic_headphones,"环境音",21)}
             IconButton({popup="设置"}){Glyph(R.drawable.ic_settings,"设置",21)}
@@ -221,11 +227,13 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
                 0-> TimerPage(s,now,habits,task,store,zen,{zen=!zen},{name->
                     if(name=="复盘")reviewId=a?.cycle?.lastId
                     popup=name
-                },{navigate(it)}){start(task)}
-                1-> TasksPage(s,store,{start(it,true)},{navigate(4,id=it)},{navigate(0)})
+                },{navigate(it)},notice={
+                    if(canAnnounce) AchievementNotice(pendingMedals,{pendingMedals=emptyList()}) { popup="我的成就" }
+                }){start(task)}
+                1-> TasksPage(s,today,store,{start(it,true)},{navigate(4,id=it)},{navigate(0)})
                 2-> StatsPage(s,today,store)
                 3-> CalendarPage(habits,{popup="每日目标"}){navigate(4,day=it)}
-                4-> HistoryPage(s,store,today,historyDay,historyTask)
+                4-> key(historyVisit) { HistoryPage(s,store,today,historyDay,historyTask) }
             }
         }
         if(!zen) Row(Modifier.widthIn(max=560.dp).fillMaxWidth().padding(vertical=6.dp).clip(Round)
@@ -248,18 +256,19 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
         }
     }
     when(popup) {
+        "我的成就"->AchievementGallery(habits.achievements,close){navigate(4,day=it)}
         "设置"->SettingsSheet(s,store,visible,close){popup=it}
         "壁纸"->WallpaperSheet(s,store,photo,onPhoto,close)
         "声音"->SoundSheet(d,store,sound,{sound=it},close)
         "沉浸设置"->DisplaySheet(store,d,close)
         "预设"->PresetSheet(s,store,photo!=null,sound,{sound=it},close)
         "每日目标"->GoalSheet(s,store,close)
-        "番茄钟设置"->PlanSheet(s,store,close)
+        "循环钟设置"->PlanSheet(s,store,close)
         "专注分类"->CategorySheet(s,store,close)
         "自定义时长"->MinutesSheet(s,store,close)
         "关联任务"->Sheet("关联任务",close) {
             TextButton({pick(null)}){Text("不关联任务")}
-            s.tasks.filterNot {it.done}.forEach {t->
+            s.tasks.filterNot {it.finished(today)}.forEach {t->
                 Row(Modifier.fillMaxWidth().clickable {pick(t)}.padding(vertical=9.dp)) {
                     Text(t.title,Modifier.weight(1f))
                     if(t.id==chosen) Glyph(R.drawable.ic_check)
@@ -267,7 +276,7 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
             }
             Button({popup="新建任务"},Modifier.fillMaxWidth()){Text("新建任务")}
         }
-        "新建任务"->TaskEditor(null,s,store,close,select=true){chosen=it}
+        "新建任务"->TaskEditor(null,s,store,close,select=true){chosen=it.id}
         "复盘"->Sheet("专注复盘",close) {
             val row=s.records.find { it.id==reviewId }
             if(row==null) Text("这条记录已删除")
@@ -289,7 +298,7 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
             },Modifier.fillMaxWidth(),color=Muted,textAlign=TextAlign.Center)
             ReviewInput(s.tasks,a.taskId?.let {Review(it)}) { review->
                 var complete by rememberSaveable(review?.taskId){mutableStateOf(false)}
-                if(s.tasks.any {it.id==review?.taskId && !it.done}) Row(verticalAlignment=Alignment.CenterVertically) {
+                if(s.tasks.any {it.id==review?.taskId && !it.finished(today)}) Row(verticalAlignment=Alignment.CenterVertically) {
                     Checkbox(complete,{complete=it});Text("同时完成这项任务")
                 }
                 fun finish(save:Boolean) {
@@ -310,7 +319,7 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
 
 @Composable
 fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,zen:Boolean,toggleZen:()->Unit,
-              show:(String)->Unit,navigate:(Int)->Unit,start:()->Unit) {
+              show:(String)->Unit,navigate:(Int)->Unit,notice:@Composable ()->Unit,start:()->Unit) {
     val a=s.active
     val c=a?.cycle
     val d=s.device
@@ -348,7 +357,7 @@ fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,zen:B
                     fontSize=21.sp,fontWeight=FontWeight.SemiBold)
             } else {
                 Spacer(Modifier.weight(.15f))
-                if(a==null) Segments(listOf("倒计时","正计时","番茄钟"),if(d.pomodoro)2 else if(s.down)0 else 1){i->
+                if(a==null) Segments(listOf("倒计时","正计时","循环钟"),if(d.pomodoro)2 else if(s.down)0 else 1){i->
                     store.update { it.copy(down=if(i==2)it.down else i==0,device=it.device.copy(pomodoro=i==2)) }
                 }
             }
@@ -366,7 +375,7 @@ fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,zen:B
             }
             Spacer(Modifier.height(12.dp))
             val editable=a==null && (s.down || d.pomodoro)
-            val editLabel=if(d.pomodoro)"番茄钟设置" else "自定义时长"
+            val editLabel=if(d.pomodoro)"循环钟设置" else "自定义时长"
             Box(Modifier.fillMaxWidth().clickable(enabled=editable && !zen){show(editLabel)},contentAlignment=Alignment.Center) {
                 val color=if(zen && d.color!=0) clockColors[d.color] else Ink
                 Text(text,fontSize=with(LocalDensity.current){ size.dp.toSp() },letterSpacing=(-1).sp,
@@ -377,7 +386,7 @@ fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,zen:B
             Spacer(Modifier.height(12.dp))
             if(!zen) {
                 when {
-                    a==null && d.pomodoro -> OutlinedButton({show("番茄钟设置")},contentPadding=PaddingValues(horizontal=13.dp)) {
+                    a==null && d.pomodoro -> OutlinedButton({show("循环钟设置")},contentPadding=PaddingValues(horizontal=13.dp)) {
                         Text("${d.plan.rounds} 轮 · 短休 ${d.plan.shortRest} 分钟 · 长休 ${d.plan.longRest} 分钟",fontSize=14.sp)
                     }
                     a==null && s.down -> Row(Modifier.widthIn(max=365.dp).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -461,6 +470,7 @@ fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,zen:B
                 }
             }
             Spacer(Modifier.weight(1f))
+            if(!zen) notice()
             if(!zen) TodayCard(h,{navigate(2)},{navigate(3)},{show("每日目标")})
             else if(d.showToday) Text("今日已专注 "+duration(h.todayTotal.seconds),Modifier.clip(CircleShape)
                 .background(Paper.copy(.88f)).padding(12.dp),fontSize=14.sp)

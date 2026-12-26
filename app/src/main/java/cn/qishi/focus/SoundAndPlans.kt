@@ -79,7 +79,7 @@ fun PlanSheet(s:FocusState,store:FocusStore,close:()->Unit) {
     var long by rememberSaveable { mutableStateOf(plan.longRest.toString()) }
     var rounds by rememberSaveable { mutableStateOf(plan.rounds.toString()) }
     var auto by rememberSaveable { mutableStateOf(plan.autoNext) }
-    Sheet("番茄钟设置",close) {
+    Sheet("循环钟设置",close) {
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             NumberBox("专注（分）",focus,Modifier.weight(1f)){focus=it}
             NumberBox("每组轮数",rounds,Modifier.weight(1f)){rounds=it}
@@ -126,7 +126,7 @@ fun PresetSheet(s:FocusState,store:FocusStore,hasPhoto:Boolean,sound:String,set:
                     }
                 }) {
                     Text(p.name,fontWeight=FontWeight.Bold)
-                    val timer=if(p.pomodoro)"番茄 ${p.plan.focus} × ${p.plan.rounds}" else if(p.down)"${p.minutes}分钟" else "正计时"
+                    val timer=if(p.pomodoro)"循环钟 ${p.plan.focus} × ${p.plan.rounds}" else if(p.down)"${p.minutes}分钟" else "正计时"
                     Text("${p.category.categoryLabel()} · $timer\n${scenes[p.scene.id]} · ${p.sound}",fontSize=12.sp,color=Muted)
                 }
                 IconButton({confirm="更新" to p.name}){Glyph(R.drawable.ic_pencil,"更新预设",16)}

@@ -85,7 +85,7 @@ data class FocusState(
         if (s.cycle?.onBreak == true) return this
         val row = Record(id, s.start, s.accrued / 1000, s.target, s.category, review)
         return copy(active = null, records = if (save) (records + row).sortedByDescending { it.start } else records,
-            tasks=if (save && complete) tasks.map { if (it.id==review?.taskId) it.copy(done=true) else it } else tasks)
+            tasks=if (save && complete) tasks.map { if (it.id==review?.taskId) it.mark(row.date(),true) else it } else tasks)
     }
 }
 

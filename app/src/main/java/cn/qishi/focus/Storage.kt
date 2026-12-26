@@ -13,7 +13,10 @@ object Backup {
         .put("mode", if (s.down) "down" else "up").put("minutes", s.minutes)
         .put("dailyGoal",s.dailyGoal).put("tasks",JSONArray().apply {
             for (t in s.tasks) put(JSONObject().put("id",t.id).put("title",t.title).put("category",t.category)
-                .put("created",t.created).put("estimate",t.estimate).put("done",t.done))
+                .put("created",t.created).put("estimate",t.estimate).put("done",t.done)
+                .put("schedule",t.schedule?.let { p-> JSONObject().put("day",p.day).put("due",p.due)
+                    .put("interval",p.interval).put("priority",p.priority).put("rank",p.rank)
+                    .put("checked",p.checked).put("defer",p.defer) }))
         })
         .put("reminder", s.reminder).put("overtime", s.overtime).put("active", JSONObject.NULL)
 
@@ -55,7 +58,14 @@ object Backup {
             val name=t.text("category")
             require(id.matches(Regex("[a-zA-Z0-9_-]{1,128}")) && ids.add(id))
             require(title.length in 1..100 && title==title.trim() && validName(name))
-            Task(id,title,name,t.number("estimate",60000).toInt(),t.get("done") as Boolean,t.number("created",8640000000000000L))
+            val done=t.get("done") as Boolean
+            val plan=if(t.has("schedule")) t.getJSONObject("schedule").let { p->
+                require(p.length()==7)
+                Schedule(p.text("day"),p.text("due"),p.number("interval",7).toInt(),p.number("priority",2).toInt(),
+                    p.number("rank",Int.MAX_VALUE.toLong()).toInt(),p.text("checked"),p.text("defer"))
+            } else null
+            require(!done || (plan?.interval ?: 0)==0)
+            Task(id,title,name,t.number("estimate",60000).toInt(),done,t.number("created",8640000000000000L),plan)
         }
         return FocusState(names, category, mode == "down", minutes, reminder, json.number("overtime",1440).toInt(),
             dailyGoal=goal,tasks=tasks)

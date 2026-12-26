@@ -68,6 +68,10 @@ fun StatsPage(s: FocusState, today: LocalDate, store: FocusStore) {
             Text(duration(stats.seconds),fontWeight=FontWeight.Bold,fontSize=23.sp)
             Text("共 ${stats.rows.size} 次   ·   目标完成率 ${stats.rate}",fontSize=14.sp)
         }
+        if(unit==Period.WEEK) {
+            val report=remember(s.records,s.dailyGoal,first,today,zone) { Weekly(s,first,today,zone) }
+            WeeklyPanel(report,store)
+        }
         if (stats.rows.isEmpty()) {
             Text("本期暂无专注记录",Modifier.padding(vertical=30.dp),color=Muted)
         } else {
