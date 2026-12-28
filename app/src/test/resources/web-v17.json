@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "categories": [
+    "学习",
+    "工作",
+    "阅读",
+    "运动"
+  ],
+  "category": "学习",
+  "mode": "down",
+  "minutes": 25,
+  "reminder": "vibrate",
+  "overtime": 30,
+  "dailyGoal": 120,
+  "active": null,
+  "records": [],
+  "tasks": [
+    {
+      "title": "Redis 缓存",
+      "category": "学习",
+      "estimate": 45,
+      "done": false,
+      "goalId": "2abbd1af-a0fd-4188-af4a-613e1b646795",
+      "schedule": {
+        "day": "2026-12-28",
+        "due": "",
+        "interval": 0,
+        "priority": 1,
+        "rank": 0,
+        "checked": "",
+        "defer": ""
+      },
+      "steps": [
+        {
+          "title": "整理笔记",
+          "checked": "2026-12-28"
+        },
+        {
+          "title": "编写测试",
+          "checked": ""
+        }
+      ],
+      "id": "bbd564a1-dd65-4e42-a984-ca51b760a9fb",
+      "created": 1798423200685
+    }
+  ],
+  "goals": [
+    {
+      "title": "Java 后端学习",
+      "hours": 300,
+      "due": "2027-05-31",
+      "id": "2abbd1af-a0fd-4188-af4a-613e1b646795"
+    }
+  ]
+}

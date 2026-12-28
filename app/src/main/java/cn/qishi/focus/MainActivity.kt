@@ -230,7 +230,7 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
                 },{navigate(it)},notice={
                     if(canAnnounce) AchievementNotice(pendingMedals,{pendingMedals=emptyList()}) { popup="我的成就" }
                 }){start(task)}
-                1-> TasksPage(s,today,store,{start(it,true)},{navigate(4,id=it)},{navigate(0)})
+                1-> TasksPage(s,today,now,store,{start(it,true)},{navigate(4,id=it)},{navigate(0)})
                 2-> StatsPage(s,today,store)
                 3-> CalendarPage(habits,{popup="每日目标"}){navigate(4,day=it)}
                 4-> key(historyVisit) { HistoryPage(s,store,today,historyDay,historyTask) }

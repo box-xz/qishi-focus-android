@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 data class Task(val id:String, val title:String, val category:String, val estimate:Int, val done:Boolean, val created:Long,
-                val schedule:Schedule?=null)
+                val schedule:Schedule?=null, val goalId:String?=null, val steps:List<Step> = emptyList())
 data class Review(val taskId:String?=null, val note:String="", val rating:Int=0) {
     fun clean() = copy(note=note.trim()).takeUnless { it.taskId==null && it.rating==0 && it.note.isEmpty() }
 }
@@ -87,15 +87,19 @@ class Habits(records:List<Record>,val today:LocalDate,val goal:Long,zone:java.ti
 class Merge(local:FocusState, other:FocusState) {
     private val rows=local.records.associateBy { it.id }
     private val tasks=local.tasks.associateBy { it.id }
+    private val goals=local.goals.associateBy { it.id }
+    private val extraGoals=other.goals.filter { it.id !in goals }
+    val goalCount=extraGoals.size
     private val extra=other.records.filter { it.id !in rows }
     private val extraTasks=other.tasks.filter { it.id !in tasks }
     private val names=(local.categories+other.categories).distinct()
-    val conflicts=other.records.count { it.id in rows && it!=rows[it.id] } +
+    val conflicts=other.goals.count { it.id in goals && it!=goals[it.id] } +
+        other.records.count { it.id in rows && it!=rows[it.id] } +
         other.tasks.count { it.id in tasks && it!=tasks[it.id] }
     val added=extra.size
     val taskCount=extraTasks.size
     val categories=names.size-local.categories.size
-    val duplicates=other.records.size+other.tasks.size-added-taskCount-conflicts
+    val duplicates=other.goals.size-goalCount+other.records.size+other.tasks.size-added-taskCount-conflicts
     val state=local.copy(records=(local.records+extra).sortedByDescending { it.start },
-        categories=names,tasks=(local.tasks+extraTasks).sortedByDescending { it.created })
+        categories=names,goals=local.goals+extraGoals,tasks=(local.tasks+extraTasks).sortedByDescending { it.created })
 }

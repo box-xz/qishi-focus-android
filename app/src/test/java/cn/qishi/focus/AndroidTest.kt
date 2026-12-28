@@ -19,6 +19,36 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35],qualifiers="zh-rCN-w390dp-h844dp-xxhdpi")
 class StorageTest {
+    @Test fun browserRoadmapBackup() {
+        val json=javaClass.getResourceAsStream("/web-v17.json")!!.bufferedReader().use {it.readText()}
+        val s=Backup.parse(json)
+        assertEquals(s.goals.single().id,s.tasks.single().goalId)
+        assertEquals("2026-12-28",s.tasks.single().steps.first().checked)
+        assertEquals(s,Backup.parse(Backup.export(s)))
+    }
+
+    @Test fun roadmapBackupMergeAndDatabase() {
+        val goal=Goal("g","长期目标",300,"2027-01-31")
+        val t=Task("t","复习","学习",60,false,1,Schedule("2026-12-28"),goal.id,listOf(Step("子任务","2026-12-28")))
+        val s=FocusState(goals=listOf(goal),tasks=listOf(t))
+        val json=Backup.export(s)
+        assertEquals(s,Backup.parse(json))
+        val bad=org.json.JSONObject(json)
+        bad.getJSONArray("tasks").getJSONObject(0).put("goalId","missing")
+        assertThrows(Exception::class.java) { Backup.parse(bad.toString()) }
+        assertEquals(s,Merge(FocusState(),s).state)
+        val other=s.copy(goals=listOf(goal.copy(hours=20)),tasks=listOf(t.copy(steps=emptyList())))
+        val merge=Merge(s,other)
+        assertEquals(2,merge.conflicts)
+        assertEquals(s,merge.state)
+        FocusDatabase(RuntimeEnvironment.getApplication(),"roadmap.db").use { db ->
+            db.save(FocusState(),s)
+            assertEquals(s,db.load())
+        }
+        val dir=File("build/phone-previews").apply {mkdirs()}
+        File(dir,"roadmap.json").writeText(json)
+    }
+
     @Test fun wallpaperMigrationAndPresets() {
         val scene=Scene("custom",false,true,67,false)
         val preset=Preset("晚间","学习",true,30,false,Plan(),scene,"关闭",35)
@@ -147,6 +177,49 @@ class PhoneTest {
     private fun tap(text: String) {
         screen.waitUntil(10000) { screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         screen.onNodeWithText(text).performClick()
+    }
+
+    @Test fun createGoalWithLinkedChecklist() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) { store.state.value!=null }
+        tap("任务")
+        tap("长期目标")
+        tap("新建长期目标")
+        screen.onAllNodes(hasSetTextAction())[0].performTextInput("学习")
+        screen.onAllNodes(hasSetTextAction())[1].performTextInput("100")
+        tap("保存目标")
+        tap("添加任务")
+        screen.onAllNodes(hasSetTextAction())[0].performTextInput("缓存")
+        screen.onAllNodes(hasSetTextAction())[2].performTextInput("复习\n练习")
+        screen.onNodeWithText("保存任务").performScrollTo().performClick()
+        screen.waitUntil(10000) { store.state.value!!.tasks.isNotEmpty() }
+        val state=store.state.value!!
+        assertEquals(state.goals.single().id,state.tasks.single().goalId)
+        assertEquals(2,state.tasks.single().steps.size)
+        screen.onAllNodes(isToggleable())[1].performClick()
+        screen.waitUntil(10000) { store.state.value!!.tasks.single().steps.first().checked.isNotEmpty() }
+    }
+
+    @Test fun roadmapToTimer() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) { store.state.value!=null }
+        val today=java.time.LocalDate.now()
+        val g=Goal("g","Java 后端学习",300,today.plusDays(120).toString())
+        val t=Task("t","Redis 缓存","学习",45,false,1,Schedule(today.toString()),g.id,listOf(Step("整理笔记")))
+        store.update { it.copy(goals=listOf(g),tasks=listOf(t,t.copy(id="a",title="阅读第三章",steps=emptyList())),reminder="silent") }
+        screen.waitUntil(10000) { store.state.value!!.tasks.size==2 }
+        tap("任务")
+        capture("roadmap-board")
+        tap("长期目标")
+        screen.onNodeWithText(g.title).assertExists()
+        capture("roadmap-goals",true)
+        screen.onNodeWithContentDescription("关闭").performClick()
+        tap("智能排程")
+        screen.onNodeWithText("休息 5 分钟").assertExists()
+        capture("roadmap-agenda",true)
+        screen.onAllNodesWithText("开始")[0].performClick()
+        screen.waitUntil(10000) { store.state.value!!.active!=null }
+        assertEquals("t",store.state.value!!.active!!.taskId)
     }
 
     @Test fun allBadgesInDarkThemeAndTimerContinuity() {

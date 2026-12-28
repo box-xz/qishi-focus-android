@@ -69,7 +69,8 @@ data class FocusState(
     val records: List<Record> = emptyList(),
     val dailyGoal: Int = 120,
     val tasks: List<Task> = emptyList(),
-    val device: Device = Device()
+    val device: Device = Device(),
+    val goals: List<Goal> = emptyList()
 ) {
     fun start(now: Moment, taskId: String? = null): FocusState {
         if (active != null || (taskId != null && tasks.none { it.id == taskId && !it.done })) return this

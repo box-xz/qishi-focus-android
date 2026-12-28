@@ -181,12 +181,12 @@ fun SettingsSheet(s: FocusState, store: FocusStore, visible: Boolean, close: ()-
     backup?.let { imported ->
         val merge=remember(s,imported){Merge(s,imported)}
         if(!confirm) Sheet("恢复备份",{backup=null}) {
-            Text("新增 ${merge.added} 条记录、${merge.taskCount} 项任务、${merge.categories} 个分类")
+            Text("新增 ${merge.added} 条记录、${merge.taskCount} 项任务、${merge.goalCount} 个长期目标、${merge.categories} 个分类")
             Text("重复 ${merge.duplicates} 项，冲突 ${merge.conflicts} 项。合并保留手机上的冲突版本和设置。",color=Muted)
             Button({store.restore(imported,false);backup=null;close()},Modifier.fillMaxWidth(),enabled=merge.state!=s){ Text("合并导入") }
             TextButton({confirm=true}) { Text("改为覆盖当前数据") }
         } else AlertDialog({confirm=false},title={Text("确认覆盖？")},
-            text={Text("手机的 ${s.records.size} 条记录、${s.tasks.size} 项任务、复盘及设置将替换为备份中的 ${imported.records.size} 条记录、${imported.tasks.size} 项任务、复盘及设置。保留最近一次覆盖前的副本。")},
+            text={Text("手机的 ${s.records.size} 条记录、${s.tasks.size} 项任务、${s.goals.size} 个长期目标、复盘及设置将替换为备份中的 ${imported.records.size} 条记录、${imported.tasks.size} 项任务、${imported.goals.size} 个长期目标、复盘及设置。保留最近一次覆盖前的副本。")},
             confirmButton={TextButton({store.restore(imported,true);backup=null;close()}){Text("确认覆盖")}},
             dismissButton={TextButton({confirm=false}){Text("返回")}})
     }

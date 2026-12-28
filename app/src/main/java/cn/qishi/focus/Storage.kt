@@ -11,9 +11,16 @@ object Backup {
     fun settings(s: FocusState): JSONObject = JSONObject()
         .put("version", 1).put("categories", JSONArray(s.categories)).put("category", s.category)
         .put("mode", if (s.down) "down" else "up").put("minutes", s.minutes)
+        .put("goals",JSONArray().apply {
+            for(g in s.goals) put(JSONObject().put("id",g.id).put("title",g.title).put("hours",g.hours).put("due",g.due))
+        })
         .put("dailyGoal",s.dailyGoal).put("tasks",JSONArray().apply {
             for (t in s.tasks) put(JSONObject().put("id",t.id).put("title",t.title).put("category",t.category)
                 .put("created",t.created).put("estimate",t.estimate).put("done",t.done)
+                .put("goalId",t.goalId)
+                .put("steps",if(t.steps.isEmpty()) null else JSONArray().apply {
+                    for(step in t.steps) put(JSONObject().put("title",step.title).put("checked",step.checked))
+                })
                 .put("schedule",t.schedule?.let { p-> JSONObject().put("day",p.day).put("due",p.due)
                     .put("interval",p.interval).put("priority",p.priority).put("rank",p.rank)
                     .put("checked",p.checked).put("defer",p.defer) }))
@@ -49,6 +56,13 @@ object Backup {
         require(mode in listOf("up","down") && reminder in reminders && minutes > 0)
         val goal=if(json.has("dailyGoal")) json.number("dailyGoal",1440).toInt() else fallbackGoal
         require(goal in 1..1440)
+        val goalIds=mutableSetOf<String>()
+        val goalList=if(json.has("goals")) json.getJSONArray("goals") else JSONArray()
+        val goals=List(goalList.length()) { i ->
+            val g=goalList.getJSONObject(i)
+            require(goalIds.add(g.text("id")))
+            Goal(g.text("id"),g.text("title"),g.number("hours",100000).toInt(),g.text("due"))
+        }
         val taskList=if(json.has("tasks")) json.getJSONArray("tasks") else JSONArray()
         val ids=mutableSetOf<String>()
         val tasks=List(taskList.length()) { i ->
@@ -65,10 +79,18 @@ object Backup {
                     p.number("rank",Int.MAX_VALUE.toLong()).toInt(),p.text("checked"),p.text("defer"))
             } else null
             require(!done || (plan?.interval ?: 0)==0)
-            Task(id,title,name,t.number("estimate",60000).toInt(),done,t.number("created",8640000000000000L),plan)
+            val goalId=if(t.has("goalId")) t.text("goalId") else null
+            require(goalId==null || goalId in goalIds)
+            val list=if(t.has("steps")) t.getJSONArray("steps") else JSONArray()
+            require(list.length()<=30)
+            val steps=List(list.length()) { n ->
+                val step=list.getJSONObject(n)
+                Step(step.text("title"),step.text("checked"))
+            }
+            Task(id,title,name,t.number("estimate",60000).toInt(),done,t.number("created",8640000000000000L),plan,goalId,steps)
         }
         return FocusState(names, category, mode == "down", minutes, reminder, json.number("overtime",1440).toInt(),
-            dailyGoal=goal,tasks=tasks)
+            dailyGoal=goal,tasks=tasks,goals=goals)
     }
 
     fun parse(content: String, fallbackGoal:Int=120): FocusState {

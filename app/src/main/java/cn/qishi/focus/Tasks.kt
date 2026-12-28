@@ -60,7 +60,7 @@ fun ReviewInput(tasks:List<Task>, initial:Review?, onSave:((Review?)->Unit)?=nul
 }
 
 @Composable
-private fun DateField(label:String, value:String, change:(String)->Unit) {
+fun DateField(label:String, value:String, change:(String)->Unit) {
     val context=LocalContext.current
     val d=if(value.isEmpty()) LocalDate.now() else LocalDate.parse(value)
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -74,10 +74,14 @@ private fun DateField(label:String, value:String, change:(String)->Unit) {
 }
 
 @Composable
-fun TaskEditor(task:Task?, s:FocusState, store:FocusStore, close:()->Unit, select:Boolean=false, created:(Task)->Unit={}) {
+fun TaskEditor(task:Task?, s:FocusState, store:FocusStore, close:()->Unit, select:Boolean=false, initialGoal:String?=null, created:(Task)->Unit={}) {
     var title by rememberSaveable { mutableStateOf(task?.title ?: "") }
     var category by rememberSaveable { mutableStateOf(task?.category ?: s.category) }
     var estimate by rememberSaveable { mutableStateOf(task?.estimate?.takeIf { it>0 }?.toString() ?: "") }
+    var goalId by rememberSaveable { mutableStateOf(task?.goalId ?: initialGoal) }
+    var checklist by rememberSaveable { mutableStateOf(task?.steps.orEmpty().joinToString("\n") { it.title }) }
+    val titles=checklist.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val validSteps=titles.size<=30 && titles.all { it.length<=100 }
     val p=task?.schedule
     var day by rememberSaveable { mutableStateOf(p?.day ?: if(task==null) LocalDate.now().toString() else "") }
     var due by rememberSaveable { mutableStateOf(p?.due ?: "") }
@@ -91,6 +95,10 @@ fun TaskEditor(task:Task?, s:FocusState, store:FocusStore, close:()->Unit, selec
         OutlinedTextField(title,{if(it.length<=100) title=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("任务名称")})
         Categories(category,listOf("")+s.categories+category,Modifier.fillMaxWidth()){category=it}
         NumberBox("预计分钟，可分多次完成",estimate,Modifier.fillMaxWidth()){estimate=it}
+        if(s.goals.isNotEmpty()) GoalPicker(s.goals,goalId){ goalId=it }
+        OutlinedTextField(checklist,{checklist=it},Modifier.fillMaxWidth(),label={Text("子任务 · 每行一项")},maxLines=5,
+            isError=!validSteps)
+        if(!validSteps) Text("最多 30 项，每项最多 100 字",color=MaterialTheme.colorScheme.error)
         Column {
             DateField("计划日期",day){ day=it }
             DateField("截止日期",due){ due=it }
@@ -107,14 +115,14 @@ fun TaskEditor(task:Task?, s:FocusState, store:FocusStore, close:()->Unit, selec
                 val row=Task(task?.id ?: UUID.randomUUID().toString(),title.trim(),category,estimate.toIntOrNull() ?: 0,
                     task?.done==true && interval==0,task?.created ?: System.currentTimeMillis(),
                     Schedule(start,due,interval,priority,p?.rank ?: 0,p?.checked ?: "",
-                        if(p!=null && start==p.day && interval==p.interval && (due.isEmpty() || due>=p.defer)) p.defer else ""))
+                        if(p!=null && start==p.day && interval==p.interval && (due.isEmpty() || due>=p.defer)) p.defer else ""),goalId,task.editSteps(titles))
                 store.update { old ->
                     if(task==null) old.copy(tasks=listOf(row)+old.tasks,category=if(select) row.category else old.category)
                     else old.copy(tasks=old.tasks.map { if(it.id==row.id) row else it })
                 }
                 close()
                 if(task==null) created(row)
-            },enabled=valid && title.isNotBlank() && (estimate.isEmpty() || estimate.toIntOrNull() in 1..60000)) {Text("保存任务")}
+            },enabled=valid && validSteps && title.isNotBlank() && (estimate.isEmpty() || estimate.toIntOrNull() in 1..60000)) {Text("保存任务")}
         }
     }
     if(remove && task!=null) AlertDialog({remove=false},title={Text("删除任务？")},
@@ -124,9 +132,12 @@ fun TaskEditor(task:Task?, s:FocusState, store:FocusStore, close:()->Unit, selec
 }
 
 @Composable
-fun TasksPage(s:FocusState,today:LocalDate,store:FocusStore,start:(Task)->Unit,history:(String)->Unit,back:()->Unit) {
+fun TasksPage(s:FocusState,today:LocalDate,now:Moment,store:FocusStore,start:(Task)->Unit,history:(String)->Unit,back:()->Unit) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    var panel by rememberSaveable { mutableStateOf("") }
+    var newGoal by rememberSaveable { mutableStateOf<String?>(null) }
+    val goalNames=remember(s.goals) { s.goals.associate { it.id to it.title } }
     val groups=remember(s.records) { s.records.groupBy { it.review?.taskId } }
     val daily=remember(s.records,today) { s.records.filter { it.date()==today } }
     val planned=s.tasks.filter { it.planned(today) }
@@ -154,6 +165,10 @@ fun TasksPage(s:FocusState,today:LocalDate,store:FocusStore,start:(Task)->Unit,h
             }
             LinearProgressIndicator(progress={ (seconds/(s.dailyGoal*60f)).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
             Text("今日已专注 "+duration(seconds)+" / 目标 "+duration(s.dailyGoal*60L),fontSize=13.sp,color=Muted)
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            OutlinedButton({panel="goals"},Modifier.weight(1f)) { Text("长期目标") }
+            OutlinedButton({panel="agenda"},Modifier.weight(1f)) { Text("智能排程") }
         }
         Row(Modifier.fillMaxWidth().clip(CircleShape).background(Soft).padding(4.dp)) {
             listOf("今日","待办","已完成","全部").forEachIndexed { i,label ->
@@ -199,6 +214,20 @@ fun TasksPage(s:FocusState,today:LocalDate,store:FocusStore,start:(Task)->Unit,h
                     Text(t.title,Modifier.weight(1f),fontWeight=FontWeight.SemiBold,color=if(checked) Muted else Ink)
                     IconButton({editor=t.id},enabled=!locked){Glyph(R.drawable.ic_pencil,"编辑任务",16)}
                 }
+                goalNames[t.goalId]?.let { Text("目标 · "+it,color=Accent,fontSize=13.sp) }
+                t.steps.forEachIndexed { n,step ->
+                    val marked=step.done(t,today)
+                    Row(Modifier.padding(start=32.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Checkbox(marked,{value ->
+                            store.update { old -> old.copy(tasks=old.tasks.map { row ->
+                                if(row.id!=t.id) row else row.copy(steps=row.steps.mapIndexed { i,item ->
+                                    if(i!=n) item else item.copy(checked=if(value) today.toString() else "")
+                                })
+                            }) }
+                        })
+                        Text(step.title,color=if(marked) Muted else Ink,fontSize=14.sp)
+                    }
+                }
                 val label=p.label(today,checked)
                 if(label.isNotEmpty()) Text(label,color=Accent,fontSize=13.sp)
                 Text((if(t.recurring)"今日 · " else "")+t.category.categoryLabel()+" · "+duration(total)+
@@ -232,7 +261,9 @@ fun TasksPage(s:FocusState,today:LocalDate,store:FocusStore,start:(Task)->Unit,h
         }
         if(rows.isNotEmpty()) Text(if(rows.size>1)"拖动左侧手柄排序，勾选即完成任务。" else "使用专注页当前的计时模式，勾选即完成任务。",fontSize=12.sp,color=Muted)
     }
-    editor?.let { id->TaskEditor(s.tasks.find { it.id==id },s,store,{editor=null}){created->
+    if(panel=="goals") GoalsSheet(s,today,store,{panel=""}) { newGoal=it;panel="";editor="" }
+    if(panel=="agenda") AgendaSheet(s,today,now,{panel=""},{panel="";start(it)},{panel="";back()})
+    editor?.let { id->TaskEditor(s.tasks.find { it.id==id },s,store,{editor=null;newGoal=null},initialGoal=newGoal){created->
         if(filter==2 || !created.planned(today)) filter=1
     } }
 }
