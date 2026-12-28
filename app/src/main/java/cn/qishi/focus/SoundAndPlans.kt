@@ -154,7 +154,7 @@ fun PresetSheet(s:FocusState,store:FocusStore,hasPhoto:Boolean,sound:String,set:
 }
 
 @Composable
-fun DisplaySheet(store:FocusStore,device:Device,close:()->Unit) {
+fun DisplaySheet(store:FocusStore,device:Device,close:()->Unit,quotes:()->Unit) {
     var size by remember { mutableFloatStateOf(device.clockSize.toFloat()) }
     var alpha by remember { mutableFloatStateOf(device.opacity.toFloat()) }
     var color by remember { mutableIntStateOf(device.color) }
@@ -174,6 +174,7 @@ fun DisplaySheet(store:FocusStore,device:Device,close:()->Unit) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("显示今日时长",Modifier.weight(1f));Switch(show,{show=it})
         }
+        TextButton(quotes){Text("栖时寄语")}
         Button({val d=device.copy(clockSize=size.toInt(),opacity=alpha.toInt(),color=color,showToday=show)
             store.device { d };close()},Modifier.fillMaxWidth()){Text("应用")}
     }

@@ -179,6 +179,60 @@ class PhoneTest {
         screen.onNodeWithText(text).performClick()
     }
 
+    @Test fun quoteSettingsCustomAndCycle() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) { store.state.value!=null }
+        screen.onNodeWithContentDescription("设置").performClick()
+        tap("栖时寄语")
+        screen.onNodeWithText("自定义 · 0").performScrollTo().performClick()
+        screen.onNode(hasSetTextAction()).performTextInput("写给明天的自己")
+        tap("添加语录")
+        tap("返回寄语设置")
+        tap("语录风格")
+        tap("自定义")
+        screen.onNodeWithContentDescription("关闭").performClick()
+        tap("循环钟")
+        tap("开始专注")
+        val line="「写给明天的自己」"
+        screen.waitUntil(10000) { screen.onAllNodesWithText(line).fetchSemanticsNodes().isNotEmpty() }
+        store.update { it.copy(active=it.active!!.copy(accrued=1500000L)) }
+        store.check()
+        screen.waitUntil(10000) { store.state.value!!.active?.cycle?.onBreak==true }
+        screen.onNodeWithText(line).assertDoesNotExist()
+        tap("跳过休息")
+        screen.waitUntil(10000) { screen.onAllNodesWithText(line).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(store.state.value!!.active!!.start,QuoteStore(screen.activity,readQuotes(screen.activity)).prefs.session)
+    }
+
+    @Test fun quoteSurvivesPauseAndImmersion() {
+        val store=(screen.activity.application as FocusApp).store
+        screen.waitUntil(10000) { store.state.value!=null }
+        screen.onNodeWithContentDescription("设置").performClick()
+        tap("栖时寄语")
+        capture("quote-settings",true)
+        screen.onNodeWithContentDescription("关闭").performClick()
+        tap("开始专注")
+        val quote=hasText("「",substring=true)
+        screen.waitUntil(10000) { screen.onAllNodes(quote).fetchSemanticsNodes().isNotEmpty() }
+        fun text()=screen.onNode(quote).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text
+        val first=text()
+        screen.onNode(quote).performClick()
+        val second=text()
+        assertNotEquals(first,second)
+        screen.onNode(quote).performTouchInput { longClick() }
+        screen.onNodeWithText("♥").assertExists()
+        tap("暂停")
+        assertTrue(text().startsWith(second))
+        tap("继续")
+        screen.waitUntil(10000) { store.state.value!!.active?.since!=null }
+        screen.waitForIdle()
+        capture("quote-focus")
+        tap("沉浸模式")
+        assertTrue(text().startsWith(second))
+        capture("quote-zen")
+        assertEquals(1,QuoteStore(screen.activity,readQuotes(screen.activity)).prefs.stars.size)
+    }
+
     @Test fun createGoalWithLinkedChecklist() {
         val store=(screen.activity.application as FocusApp).store
         screen.waitUntil(10000) { store.state.value!=null }

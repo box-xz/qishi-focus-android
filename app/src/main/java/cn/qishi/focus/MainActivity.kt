@@ -154,6 +154,13 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
     var reviewId by rememberSaveable { mutableStateOf<String?>(null) }
     val close={popup=""}
     val context=LocalContext.current
+    val quotes by produceState<QuoteStore?>(null) {
+        value=withContext(Dispatchers.IO) { QuoteStore(context.applicationContext,readQuotes(context)) }
+    }
+    val quoteStart=s.active?.takeUnless { it.cycle?.onBreak==true }?.start
+    LaunchedEffect(quoteStart,quotes,quotes?.prefs?.enabled,quotes?.prefs?.current) {
+        if(quoteStart!=null) quotes?.select(quoteStart)
+    }
     val view=LocalView.current
     val a=s.active
     val activeTask=if(a!=null) a.taskId else chosen
@@ -224,7 +231,7 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
         }
         Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
             when(tab) {
-                0-> TimerPage(s,now,habits,task,store,zen,{zen=!zen},{name->
+                0-> TimerPage(s,now,habits,task,store,quotes,zen,{zen=!zen},{name->
                     if(name=="复盘")reviewId=a?.cycle?.lastId
                     popup=name
                 },{navigate(it)},notice={
@@ -257,10 +264,11 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
     }
     when(popup) {
         "我的成就"->AchievementGallery(habits.achievements,close){navigate(4,day=it)}
+        "栖时寄语"->quotes?.let { QuoteSettings(it,quoteStart,close) }
         "设置"->SettingsSheet(s,store,visible,close){popup=it}
         "壁纸"->WallpaperSheet(s,store,photo,onPhoto,close)
         "声音"->SoundSheet(d,store,sound,{sound=it},close)
-        "沉浸设置"->DisplaySheet(store,d,close)
+        "沉浸设置"->DisplaySheet(store,d,close){popup="栖时寄语"}
         "预设"->PresetSheet(s,store,photo!=null,sound,{sound=it},close)
         "每日目标"->GoalSheet(s,store,close)
         "循环钟设置"->PlanSheet(s,store,close)
@@ -318,7 +326,7 @@ fun FocusRoot(s:FocusState,store:FocusStore,visible:Boolean,photo:Bitmap?,onPhot
 }
 
 @Composable
-fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,zen:Boolean,toggleZen:()->Unit,
+fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,quotes:QuoteStore?,zen:Boolean,toggleZen:()->Unit,
               show:(String)->Unit,navigate:(Int)->Unit,notice:@Composable ()->Unit,start:()->Unit) {
     val a=s.active
     val c=a?.cycle
@@ -383,6 +391,7 @@ fun TimerPage(s:FocusState,now:Moment,h:Habits,task:Task?,store:FocusStore,zen:B
                     fontWeight=FontWeight.Medium,maxLines=1,style=androidx.compose.ui.text.TextStyle(fontFeatureSettings="tnum"))
                 if(editable && !zen) Box(Modifier.align(Alignment.CenterEnd).padding(top=26.dp)) {Glyph(R.drawable.ic_pencil,editLabel,16)}
             }
+            if(a!=null && c?.onBreak!=true && quotes!=null) FocusQuote(quotes,a.start,zen)
             Spacer(Modifier.height(12.dp))
             if(!zen) {
                 when {

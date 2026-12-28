@@ -128,6 +128,7 @@ fun SettingsSheet(s: FocusState, store: FocusStore, visible: Boolean, close: ()-
             TextButton({show("壁纸")},enabled=!working) { Text("更换壁纸") }
             TextButton({show("沉浸设置")},enabled=!working) { Text("沉浸设置") }
         }
+        OutlinedButton({show("栖时寄语")},Modifier.fillMaxWidth(),enabled=!working) { Text("栖时寄语") }
         OutlinedButton({show("每日目标")},Modifier.fillMaxWidth(),enabled=!working) {
             Text("每日目标 · "+duration(s.dailyGoal*60L))
         }
